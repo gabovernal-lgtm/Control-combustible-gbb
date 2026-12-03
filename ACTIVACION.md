@@ -8,11 +8,11 @@ Al abrir se elige **Receptor de combustible** o **Camión surtidor**. El perfil 
 
 1. Entrar con una cuenta administradora por Camión surtidor.
 2. Abrir Administrar → Usuarios y perfiles.
-3. Completar nombre, correo, contraseña inicial de al menos 6 caracteres y perfil.
-4. Pulsar Crear usuario. El usuario entra con ese correo y contraseña; esta creación no envía correo de recuperación.
+3. Completar nombre, RUT, correo personal o corporativo, clave inicial de cuatro dígitos y perfil.
+4. Pulsar Crear usuario. El usuario entra con el RUT y la clave inicial; esta creación no envía correo de recuperación.
 5. Para modificar el perfil o desactivar la cuenta: Actualizar usuarios → Editar perfil → Guardar perfil. El administrador no puede quitarse su propio acceso desde esta pantalla.
 
-No compartir contraseñas en capturas o chats. Las cuentas existentes continúan habilitadas con su perfil actual.
+El RUT se puede ingresar con o sin puntos y guion. Tras cinco intentos fallidos, el acceso con RUT y clave se bloquea por 15 minutos. El correo personal o corporativo sirve para recuperar la clave.
 
 | Perfil | Acceso inicial | Funciones |
 |---|---|---|
@@ -62,8 +62,8 @@ Si el surtidor detecta un error en una carga guardada, debe comunicarse con el a
 
 ## Solicitudes de cuenta y aprobación
 
-En la pantalla inicial, la persona pulsa Solicitar cuenta, completa nombre, correo, contraseña y perfil (Receptor o Conductor / camión surtidor), y envía su solicitud con internet. No recibe acceso operativo hasta la aprobación.
+En la pantalla inicial, la persona pulsa Solicitar cuenta, completa nombre, RUT, correo personal o corporativo, clave de cuatro dígitos y perfil (Receptor o Conductor / camión surtidor), y envía su solicitud con internet. No recibe acceso operativo hasta la aprobación.
 
-El administrador entra por Camión surtidor y abre Administrar → Solicitudes de acceso. Puede revisar nombre y correo, ajustar el perfil, agregar una observación y Aprobar cuenta o Rechazar solicitud. La aprobación activa la cuenta con el correo y contraseña que la persona eligió. El rechazo mantiene bloqueado el acceso y muestra ese estado al intentar ingresar. Es posible reconsiderar una solicitud rechazada desde el mismo panel.
+El administrador entra por Camión surtidor y abre Administrar → Solicitudes de acceso. Puede revisar nombre, RUT y correo, ajustar el perfil, agregar una observación y Aprobar cuenta o Rechazar solicitud. La aprobación activa la cuenta con el RUT y la clave que la persona eligió. El rechazo mantiene bloqueado el acceso. Es posible reconsiderar una solicitud rechazada desde el mismo panel.
 
 Las contraseñas no se muestran al administrador. No se envían correos de aprobación ni se depende del límite de correos de recuperación. El solicitante consulta el resultado al iniciar sesión o a través del administrador. El acceso de administrador no se solicita desde el formulario público; solo lo asigna otro administrador. Verificar la identidad antes de aprobar: el registro no demuestra por sí solo que la persona es dueña del correo informado.

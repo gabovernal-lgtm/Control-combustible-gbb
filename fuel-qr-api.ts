@@ -1,7 +1,35 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.8';
-const headers={'Access-Control-Allow-Origin':'https://gabovernal-lgtm.github.io','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Content-Type':'application/json'};
+const headers={'Access-Control-Allow-Origin':'https://gabovernal-lgtm.github.io','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Content-Type':'application/json','Cache-Control':'no-store'};
 const response=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers});
 const uuid=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+const isPin=(value:unknown):value is string=>typeof value==='string'&&/^[0-9]{4}$/.test(value);
+const isEmail=(value:unknown):value is string=>typeof value==='string'&&value.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+function normalizeRut(value:unknown){
+ if(typeof value!=='string'||value.length>24)return null;
+ const rut=value.trim().toUpperCase().replace(/[. -]/g,'');
+ if(!/^[1-9][0-9]{0,7}[0-9K]$/.test(rut))return null;
+ let total=0,factor=2;
+ for(let i=rut.length-2;i>=0;i--){
+  total+=Number(rut[i])*factor;
+  factor=factor===7?2:factor+1;
+ }
+ const check='0123456789K'[(11-total%11)%11];
+ return rut.at(-1)===check?rut:null;
+}
+async function provisionAccount(db:ReturnType<typeof createClient>,body:any,rut:string,pending:boolean){
+ const email=body.email.trim().toLowerCase();
+ const {data,error}=await db.auth.admin.createUser({email,email_confirm:true});
+ if(error)return response({error:'No se pudo crear la cuenta. Revisa los datos o comunícate con el administrador.'},400);
+ const {error:provisionError}=await db.rpc('fuel_provision_account',{p_user_id:data.user.id,p_name:body.name.trim(),p_email:email,p_role:body.role,p_rut:rut,p_pin:body.password,p_pending:pending});
+ if(provisionError){
+  const {error:cleanupError}=await db.auth.admin.deleteUser(data.user.id);
+  if(cleanupError)console.error('Failed to clean up incomplete account:',data.user.id);
+  return response({error:provisionError.code==='23505'?'Ya existe una cuenta para esos datos.':'No se pudo guardar la cuenta.'},400);
+ }
+ return pending
+  ?response({ok:true,status:'pending',message:'Solicitud enviada. Tu cuenta está pendiente de aprobación del administrador.'})
+  :response({ok:true});
+}
 function decode(text:string){if(!/^[A-Za-z0-9_-]+$/.test(text))throw Error('QR_INVALID');return Uint8Array.from(atob(text.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));}
 Deno.serve(async(req:Request)=>{
  if(req.method==='OPTIONS')return new Response('ok',{headers});
@@ -10,18 +38,29 @@ Deno.serve(async(req:Request)=>{
   const raw=await req.text();if(raw.length>32768)return response({error:'Solicitud demasiado extensa'},413);
   const body=JSON.parse(raw);
   const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false,autoRefreshToken:false}});
+  if(body.action==='rut_login'){
+   const rut=normalizeRut(body.rut);
+   if(!rut||!isPin(body.password))return response({error:'Ingresa un RUT válido y una clave de cuatro dígitos.'},400);
+   const {data:result,error}=await db.rpc('fuel_check_pin',{p_rut:rut,p_pin:body.password});
+   if(error)return response({error:'No se pudo verificar el acceso. Intenta nuevamente.'},503);
+   if(result?.status==='locked')return response({error:'Acceso bloqueado temporalmente. Intenta nuevamente en 15 minutos.'},429);
+   if(result?.status!=='ok'||!result.email)return response({error:'RUT o clave incorrectos, o cuenta sin acceso habilitado.'},401);
+   const {data:link,error:linkError}=await db.auth.admin.generateLink({type:'magiclink',email:result.email});
+   if(linkError||link.user.id!==result.user_id)return response({error:'No se pudo iniciar sesión. Intenta nuevamente.'},503);
+   const authClient=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_ANON_KEY')!,{auth:{persistSession:false,autoRefreshToken:false}});
+   const {data,error:sessionError}=await authClient.auth.verifyOtp({token_hash:link.properties.hashed_token,type:'email'});
+   if(sessionError||!data.session||data.user?.id!==result.user_id)return response({error:'No se pudo iniciar sesión. Intenta nuevamente.'},503);
+   return response({access_token:data.session.access_token,refresh_token:data.session.refresh_token});
+  }
   if(body.action==='request_account'){
    if(raw.length>4096)return response({error:'Solicitud demasiado extensa'},413);
-   if(typeof body.name!=='string'||body.name.trim().length<2||body.name.length>120||typeof body.email!=='string'||body.email.length>254||!/^\S+@\S+\.\S+$/.test(body.email.trim())||typeof body.password!=='string'||body.password.length<6||body.password.length>128||!['receiver','driver'].includes(body.role))return response({error:'Completa nombre, correo, contraseña de 6 a 128 caracteres y perfil receptor o surtidor.'},400);
+   const rut=normalizeRut(body.rut);
+   if(typeof body.name!=='string'||body.name.trim().length<2||body.name.length>120||!isEmail(body.email)||!rut||!isPin(body.password)||!['receiver','driver'].includes(body.role))return response({error:'Completa nombre, RUT válido, correo, clave de cuatro dígitos y perfil.'},400);
    const email=body.email.trim().toLowerCase();
    const hash=async(value:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))).map(x=>x.toString(16).padStart(2,'0')).join('');
    const {data:allowed,error:limitError}=await db.rpc('allow_fuel_account_request',{p_email_key:await hash(email),p_client_key:await hash(req.headers.get('x-forwarded-for')||req.headers.get('cf-connecting-ip')||'unknown')});
    if(limitError)throw limitError;if(allowed!==true)return response({error:'Hay demasiados intentos de registro. Espera antes de volver a solicitar acceso.'},429);
-   const {data,error}=await db.auth.admin.createUser({email,password:body.password,email_confirm:true});
-   if(error)return response({error:'No se pudo crear la solicitud. Si ya tienes cuenta o una solicitud pendiente, ingresa con tu correo o comunícate con el administrador.'},400);
-   const {error:requestError}=await db.rpc('submit_fuel_account_request',{p_user_id:data.user.id,p_name:body.name.trim(),p_email:email,p_role:body.role});
-   if(requestError){await db.auth.admin.deleteUser(data.user.id);throw requestError;}
-   return response({ok:true,status:'pending',message:'Solicitud enviada. Tu cuenta está pendiente de aprobación del administrador. No puedes ingresar hasta que la apruebe.'});
+   return await provisionAccount(db,body,rut,true);
   }
 
   const auth=req.headers.get('authorization')||'';
@@ -32,10 +71,15 @@ Deno.serve(async(req:Request)=>{
   const {data:profile,error:profileError}=await db.from('profiles').select('*').eq('id',uid).single();
   if(profileError)throw Error('No se pudo verificar el perfil en el servidor. Comunícate con el administrador.');
   if(!profile?.active)return response({error:'Usuario inactivo'},403);
+  if(body.action==='change_pin'){
+   if(!isPin(body.password))return response({error:'Usa una clave de exactamente cuatro dígitos.'},400);
+   const {error}=await db.rpc('fuel_set_pin',{p_user_id:uid,p_pin:body.password});
+   return error?response({error:'No se pudo guardar la clave. Intenta nuevamente.'},503):response({ok:true});
+  }
   if(body.action==='account_requests'||body.action==='review_account_request'){
    if(profile.role!=='admin')return response({error:'Solo administrador'},403);
    if(body.action==='account_requests'){
-    const {data,error}=await db.from('fuel_account_requests').select('id,user_id,full_name,email,requested_role,status,created_at,review_note').neq('status','approved').order('status').order('created_at').limit(500);if(error)throw error;return response({requests:data});
+    const {data,error}=await db.from('fuel_account_requests').select('id,user_id,full_name,email,requested_role,status,created_at,review_note,profiles!fuel_account_requests_user_id_fkey(rut)').neq('status','approved').order('status').order('created_at').limit(500);if(error)throw error;return response({requests:data});
    }
    if(!uuid(body.id)||typeof body.approve!=='boolean'||!['receiver','driver'].includes(body.role)||typeof body.note!=='string'||body.note.length>500)throw Error('Revisión inválida');
    const {data,error}=await db.rpc('review_fuel_account_request',{p_admin_id:uid,p_request_id:body.id,p_approve:body.approve,p_role:body.role,p_note:body.note});if(error)throw error;return response(data);
@@ -54,15 +98,13 @@ Deno.serve(async(req:Request)=>{
   if(body.action==='users'||body.action==='create_user'||body.action==='update_user'){
    if(profile.role!=='admin')return response({error:'Solo administrador'},403);
    if(body.action==='users'){
-    const {data,error}=await db.from('profiles').select('id,full_name,role,active').eq('access_status','approved').order('full_name');if(error)throw error;return response({users:data});
+    const {data,error}=await db.from('profiles').select('id,full_name,role,active,rut').eq('access_status','approved').order('full_name');if(error)throw error;return response({users:data});
    }
    if(!['admin','driver','receiver'].includes(body.role)||typeof body.name!=='string'||body.name.trim().length<2||body.name.length>120)throw Error('Nombre y perfil inválidos');
    if(body.action==='create_user'){
-    if(typeof body.email!=='string'||!/^\S+@\S+\.\S+$/.test(body.email)||typeof body.password!=='string'||body.password.length<6||body.password.length>128)throw Error('Ingresa correo válido y contraseña de 6 a 128 caracteres');
-    const {data,error}=await db.auth.admin.createUser({email:body.email.trim().toLowerCase(),password:body.password,email_confirm:true});if(error)throw error;
-    const {error:profileError}=await db.from('profiles').insert({id:data.user.id,full_name:body.name.trim(),role:body.role,active:true});
-    if(profileError){await db.auth.admin.deleteUser(data.user.id);throw profileError;}
-    return response({ok:true});
+    const rut=normalizeRut(body.rut);
+    if(!rut||!isEmail(body.email)||!isPin(body.password))return response({error:'Ingresa un RUT y correo válidos y una clave de cuatro dígitos.'},400);
+    return await provisionAccount(db,body,rut,false);
    }
    if(!uuid(body.id)||typeof body.active!=='boolean')throw Error('Usuario inválido');
    const {data:targetProfile}=await db.from('profiles').select('access_status').eq('id',body.id).single();if(targetProfile?.access_status&&targetProfile.access_status!=='approved')throw Error('Aprueba o rechaza esta cuenta en Solicitudes de acceso.');
