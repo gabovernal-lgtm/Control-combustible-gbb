@@ -47,11 +47,10 @@ function operationUI(){
  const card=document.createElement('div');
  card.id='assetQRCard';
  card.className='qr-card';
- card.innerHTML='<label for="fuelOperation">Tipo de carga</label><select id="fuelOperation"><option value="delivery">Entrega a equipo</option><option value="refill">Carga a camión petrolero</option></select><div id="refillSourceFields" class="hidden"><label for="refillSource">Punto de abastecimiento</label><input id="refillSource" maxlength="120" placeholder="Ej. Surtidor fijo o bodega"></div><h2>Validación por QR</h2><p id="qrInstructions"></p><button id="scanAssetQR" type="button">Escanear QR</button><button id="clearAssetQR" type="button" class="secondary">Reiniciar lectura</button><p id="qrStatus" role="status"></p>';
+ card.innerHTML='<label for="fuelOperation">Tipo de carga</label><select id="fuelOperation"><option value="delivery">Entrega a equipo</option><option value="refill">Carga a camión petrolero</option></select><h2>Validación por QR</h2><p id="qrInstructions"></p><button id="scanAssetQR" type="button">Escanear QR</button><button id="clearAssetQR" type="button" class="secondary">Reiniciar lectura</button><p id="qrStatus" role="status"></p>';
  $('notes').after(card);
  $('fuelOperation').onchange=()=>{
   refilling=$('fuelOperation').value==='refill';
-  $('refillSourceFields').classList.toggle('hidden',!refilling);
   $('qrInstructions').textContent=refilling
    ?'Escanea una sola vez el QR de surtidor del camión que recibe combustible.'
    :'Escanea el QR del camión surtidor y el del equipo receptor.';
@@ -72,7 +71,7 @@ async function sync(item){
  delete row._syncConflict;
  const {error}=await ctx.db.from('fuel_deliveries').insert(row);
  if(!error)return;
- if(row.refill_source&&error.code==='23505'){
+ if(row.refill_source!=null&&error.code==='23505'){
   const existing=await ctx.db.from('fuel_deliveries').select('id').eq('id',row.id).eq('driver_id',row.driver_id).maybeSingle();
   if(!existing.error&&existing.data)return;
  }
